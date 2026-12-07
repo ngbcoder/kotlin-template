@@ -2,9 +2,12 @@
 """Instantiate a template repo by replacing double-brace tokens with real values.
 
 Usage:
-    python init.py NAME [--module PATH] [--package NAME] [--app-name NAME]
+    python init.py [NAME] [--module PATH] [--package NAME] [--app-name NAME]
                    [--github-user USER] [--copyright HOLDER] [--year YYYY]
-                   [--root DIR] [--dry-run] [--force]
+                   [--root DIR] [--dry-run] [--force] [--no-input]
+
+Run it with no arguments for an interactive walkthrough; press Enter to accept
+each default. Pass values as arguments (or pipe stdin) for non-interactive use.
 
 Tokens are built at runtime (never written literally in this script) so the
 script itself stays valid after instantiation. Directories can carry tokens
@@ -44,6 +47,15 @@ BINARY_SUFFIXES = {
     ".lock", ".iml",
 }
 
+PATTERNS = {
+    "name": (r"^[a-z][a-z0-9_]*$", "lowercase letters, digits and underscores; start with a letter"),
+    "module": (r"^[A-Za-z0-9._~/-]+$", "no spaces or shell metacharacters"),
+    "package": (r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$", "dot-separated lowercase segments, e.g. com.example.myapp"),
+    "app name": (r"^[^\r\n]+$", "a single non-empty line"),
+    "github user": (r"^[A-Za-z0-9-]+$", "letters, digits and hyphens"),
+    "year": (r"^\d{4}$", "four digits"),
+}
+
 
 def tokens(*names: str) -> dict[str, str]:
     """Build the double-brace token strings for the given token names."""
@@ -55,21 +67,51 @@ def fail(message: str) -> "NoReturn":
     raise SystemExit(1)
 
 
+def is_valid(label: str, value: str | None) -> bool:
+    if not value:
+        return False
+    if label not in PATTERNS:
+        return True
+    pattern, _ = PATTERNS[label]
+    return re.match(pattern, value) is not None
+
+
 def validate(args: argparse.Namespace) -> None:
-    checks = (
-        ("name", args.name, r"^[a-z][a-z0-9_]*$",
-         "lowercase letters, digits and underscores; must start with a letter"),
-        ("module", args.module, r"^[A-Za-z0-9._~/-]+$",
-         "no spaces or shell metacharacters"),
-        ("package", args.package, r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$",
-         "dot-separated lowercase segments (e.g. com.example.myapp)"),
-        ("app name", args.app_name, r"^[^\r\n]+$", "a single non-empty line"),
-        ("github user", args.github_user, r"^[A-Za-z0-9-]+$", "letters, digits and hyphens"),
-        ("year", args.year, r"^\d{4}$", "four digits"),
+    values = (
+        ("name", args.name),
+        ("module", args.module),
+        ("package", args.package),
+        ("app name", args.app_name),
+        ("github user", args.github_user),
+        ("year", args.year),
     )
-    for label, value, pattern, hint in checks:
-        if not value or not re.match(pattern, value):
+    for label, value in values:
+        if not is_valid(label, value):
+            _, hint = PATTERNS[label]
             fail(f"invalid {label} {value!r} (expected {hint})")
+
+
+def ask(label: str, default: str) -> str:
+    """Prompt until the answer (or the default) passes validation."""
+    while True:
+        suffix = f" [{default}]" if default else ""
+        try:
+            answer = input(f"{label}{suffix}: ").strip()
+        except EOFError:
+            return default
+        value = answer or default
+        if is_valid(label, value):
+            return value
+        _, hint = PATTERNS[label]
+        print(f"  invalid — expected {hint}")
+
+
+def confirm(question: str) -> bool:
+    try:
+        answer = input(f"{question} [Y/n]: ").strip().lower()
+    except EOFError:
+        return True
+    return answer in ("", "y", "yes")
 
 
 def derive_package(module: str) -> str:
@@ -96,13 +138,12 @@ def derive_package(module: str) -> str:
 
 
 def build_values(args: argparse.Namespace) -> dict[str, str]:
-    package = args.package
     return {
         "PROJECT_NAME": args.name,
         "MODULE_PATH": args.module,
-        "PACKAGE_NAME": package,
-        "PACKAGE_PATH": package.replace(".", "/"),
-        "NAMESPACE": package,
+        "PACKAGE_NAME": args.package,
+        "PACKAGE_PATH": args.package.replace(".", "/"),
+        "NAMESPACE": args.package,
         "APP_NAME": args.app_name,
         "GITHUB_USER": args.github_user,
         "COPYRIGHT_HOLDER": args.copyright,
@@ -131,9 +172,30 @@ def substitute(text: str, replacements: dict[str, str]) -> str:
     return text
 
 
+def interactive(args: argparse.Namespace) -> None:
+    """Prompt for every value, using CLI/default values as suggestions."""
+    print("Instantiate template — press Enter to accept the default.")
+    args.github_user = ask("github user", args.github_user)
+    args.name = ask("project name", args.name or "my_app")
+    args.module = ask("module path", args.module or f"github.com/{args.github_user}/{args.name}")
+    args.package = ask("package", args.package or derive_package(args.module))
+    args.app_name = ask("app name", args.app_name or args.name.replace("_", " ").title())
+    args.copyright = ask("copyright holder", args.copyright or args.github_user)
+    args.year = ask("year", args.year)
+
+    print("\nSummary")
+    print(f"  name:    {args.name}")
+    print(f"  module:  {args.module}")
+    print(f"  package: {args.package}")
+    print(f"  app:     {args.app_name}")
+    print(f"  license: {args.year} {args.copyright}")
+    if not confirm("Apply these values?"):
+        raise SystemExit(0)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("name", help="new project name (lowercase slug)")
+    parser.add_argument("name", nargs="?", help="new project name (lowercase slug)")
     parser.add_argument("--module", help="module path, e.g. github.com/user/myapp")
     parser.add_argument("--package", help="Kotlin/Java package, e.g. com.example.myapp")
     parser.add_argument("--app-name", help="human-readable application name")
@@ -143,21 +205,27 @@ def main() -> int:
     parser.add_argument("--root", default=".", help="template root directory")
     parser.add_argument("--dry-run", action="store_true", help="show changes without applying")
     parser.add_argument("--force", action="store_true", help="allow re-running on an initialized tree")
+    parser.add_argument("--no-input", action="store_true", help="never prompt, even on a terminal")
     args = parser.parse_args()
 
     root = Path(args.root).resolve()
     if not root.is_dir():
         fail(f"root is not a directory: {root}")
 
-    if not args.module:
-        args.module = f"github.com/{args.github_user}/{args.name}"
-    if not args.app_name:
-        args.app_name = args.name.replace("_", " ").title()
     if not args.copyright:
         args.copyright = args.github_user
-    if not args.package:
+    if not args.module and args.name:
+        args.module = f"github.com/{args.github_user}/{args.name}"
+    if not args.app_name and args.name:
+        args.app_name = args.name.replace("_", " ").title()
+    if not args.package and args.module:
         args.package = derive_package(args.module)
-    validate(args)
+
+    if not args.no_input and sys.stdin.isatty():
+        interactive(args)
+    else:
+        validate(args)
+
     values = build_values(args)
     replacements = tokens(*TOKEN_NAMES)
     mapping = {replacements[k]: v for k, v in values.items()}
