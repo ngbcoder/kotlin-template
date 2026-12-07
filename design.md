@@ -22,7 +22,7 @@ the actual project needs them.
 |`targetSdk`|36|Play policy floor; raising it is a tested decision|
 |`minSdk`|26|covers the vast majority of devices without extra compatibility work|
 |Versions|`gradle/libs.versions.toml`|single place to upgrade, works with Dependabot|
-|Placeholders|`{{TOKEN}}` substituted by `init.py`|works with GitHub's "Use this template" flow|
+|Placeholders|double-brace `TOKEN` values substituted by `init.py`|works with GitHub's "Use this template" flow|
 
 ## Non-goals
 
